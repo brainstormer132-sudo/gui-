@@ -869,7 +869,7 @@ class ContractSuiteApp:
         self.detail_entry = ttk.Entry(top_form, textvariable=self.detail_var, width=20)
         self.detail_entry.grid(row=1, column=4, sticky="ew", padx=(0, 8))
 
-        ttk.Button(top_form, text="Add / Update Vendor", command=self.add_or_update_subtask).grid(row=1, column=5, sticky="e")
+        ttk.Button(top_form, text="Add Vendor", command=self.add_subtask).grid(row=1, column=5, sticky="e")
 
         ttk.Label(editor, text="Platform Details").grid(row=1, column=0, sticky="w", pady=(10, 0))
         self.platform_detail_box = ttk.Frame(editor)
@@ -2316,7 +2316,7 @@ class ContractSuiteApp:
         self.refresh_platform_detail_inputs()
         self.toggle_details()
 
-    def add_or_update_subtask(self):
+    def add_subtask(self):
         if not self._require_permission("edit", "Edit vendor subtasks"):
             return
         tid = self.current_task.get()
@@ -2327,12 +2327,9 @@ class ContractSuiteApp:
         price = f"{self._parse_price(self.vendor_price_var.get()):.2f}"
         channel_payload = self._serialize_platform_channels(plats)
         payload = (self.vendor_var.get().strip(), channel_payload, ", ".join(plats), self.type_sub_var.get().strip() or "Store Visit", self.qty_var.get().strip() or "1", self.detail_var.get().strip(), price)
-        if self.editing_subtask_id is None:
-            self.db.create_subtask(tid, *payload)
-            self._audit("create_subtask", "subtask", tid, details=f"vendor={payload[0]}")
-        else:
-            self.db.update_subtask(self.editing_subtask_id, *payload)
-            self._audit("update_subtask", "subtask", str(self.editing_subtask_id), details=f"vendor={payload[0]}")
+        self.db.create_subtask(tid, *payload)
+        self._audit("create_subtask", "subtask", tid, details=f"vendor={payload[0]}")
+        self.editing_subtask_id = None
         self.refresh_subtasks(tid)
         self.save_task(silent=True)
         self.refresh_task_rows()
@@ -2437,7 +2434,31 @@ class ContractSuiteApp:
 
     def _context_for_subtask(self, task, subtask):
         platforms = [p.strip() for p in subtask["platforms"].split(",") if p.strip()]
-        channels = [f"{plat}: {subtask['channel']}" for plat in platforms if subtask["channel"].strip()]
+        raw_channel = (subtask["channel"] or "").strip()
+        channel_map = {}
+        if raw_channel:
+            for part in raw_channel.split("|"):
+                part = part.strip()
+                if not part:
+                    continue
+                if ":" in part:
+                    platform, value = [x.strip() for x in part.split(":", 1)]
+                    if platform and value:
+                        channel_map[platform] = value
+                elif len(platforms) == 1:
+                    channel_map[platforms[0]] = part
+
+        channels = []
+        if len(platforms) <= 1:
+            single = platforms[0] if platforms else ""
+            value = channel_map.get(single) or raw_channel
+            if value:
+                channels.append(value)
+        else:
+            for plat in platforms:
+                value = channel_map.get(plat)
+                if value:
+                    channels.append(f"{plat}: {value}")
 
         profile = self.db.get_vendor_profile_by_name(subtask["vendor"].strip())
         license_number = profile["license_number"] if profile and profile["license_number"] else self.license_var.get().strip()
